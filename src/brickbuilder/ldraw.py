@@ -110,6 +110,32 @@ def resolve_moved(part: str) -> str:
     return part
 
 
+@functools.lru_cache(maxsize=4096)
+def moved_frame(part: str) -> tuple[str, np.ndarray, np.ndarray]:
+    """(canonical id, offset, rotation) for a part id, following '~Moved to' files together
+    with the position and turn they put the new part at. An old part at position p with
+    matrix m is the same as the new part at p + m @ offset with matrix m @ rotation."""
+    part = normalize_part_id(part)
+    offset, turn = np.zeros(3), np.eye(3)
+    for _ in range(5):
+        if not (part_title(part) or "").startswith("~Moved to"):
+            break
+        with open(_find(part + ".dat"), encoding="utf-8", errors="ignore") as fh:
+            line = next((ln.split() for ln in fh if ln.startswith("1 ")), None)
+        if line is None:
+            break
+        vals = np.array(line[2:14], float)
+        offset, turn = offset + turn @ vals[:3], turn @ vals[3:].reshape(3, 3)
+        part = normalize_part_id(" ".join(line[14:]))
+    return part, offset, turn
+
+
+def moved_in_place(part: str) -> bool:
+    """True if the old and the new number can be swapped without moving or turning the part."""
+    _, offset, turn = moved_frame(part)
+    return bool(np.allclose(offset, 0, atol=1e-6) and np.allclose(turn, np.eye(3), atol=1e-6))
+
+
 @dataclass(frozen=True)
 class PartBounds:
     """Body bounding box in LDU (studs excluded), local part frame, Y down."""

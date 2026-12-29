@@ -310,6 +310,16 @@ class Model:
         `ldu` gives an exact LDraw position and `matrix` (3x3) any rotation. Parts in `ignore`
         are not checked for collision (a joint partner, whose ball sits inside the socket)."""
         pid, _, _ = catalog.lookup(part)
+        if (ldu is not None or matrix is not None) and pid != ldraw.normalize_part_id(part) \
+                and not ldraw.moved_in_place(part):
+            # an old number whose LDraw file shifts or turns the new part: an exact position
+            # is meant for the old part's frame (grid placement works from the new part's body)
+            _, offset, turn = ldraw.moved_frame(part)
+            base = orientation(up, parse_rot(rot)) if matrix is None else np.asarray(matrix, float).reshape(3, 3)
+            if ldu is not None:
+                ldu = [float(v) for v in np.asarray(ldu, float) + base @ offset]
+            if not np.allclose(turn, np.eye(3), atol=1e-6):
+                matrix = base @ turn
         colour = ldraw.resolve_colour(color)
         mat = None if matrix is None else [round(float(v), 9) for v in np.asarray(matrix, float).ravel()]
         p = Placement(self.next_id, pid, colour.code, int(x), int(y), int(z), parse_rot(rot), parse_up(up),
@@ -678,8 +688,12 @@ class Model:
             last_y = p.y
             g = self._geom[p.id]
             m = g.matrix
-            nums = [*g.pos, *m.flatten()]
-            part = legacy_part_id(p.part) if legacy_ids else p.part
+            pos, part = g.pos, legacy_part_id(p.part) if legacy_ids else p.part
+            if part != p.part and not ldraw.moved_in_place(part):  # the old number's file shifts or turns it
+                _, offset, turn = ldraw.moved_frame(part)
+                m = m @ turn.T
+                pos = pos - m @ offset
+            nums = [*pos, *m.flatten()]
             lines.append(f"1 {p.color} " + " ".join(_fmt(v) for v in nums) + f" {part}.dat")
         lines.append("0 STEP")
         return "\n".join(lines) + "\n"
